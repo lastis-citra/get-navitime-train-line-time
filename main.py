@@ -2,7 +2,7 @@ from bs4 import BeautifulSoup
 import sys
 import time
 import re
-import cloudscraper
+from camoufox.sync_api import Camoufox
 
 class Global:
     USE = False
@@ -55,12 +55,13 @@ def main(args):
 
     if not read_file:
         tmp_name_time_tuple_list_list_buf_array = []
-        for uri, (date_int_str, dir_str) in inputs:
-            date_int = int(date_int_str)
-            dir_int = int(dir_str)
-            print(f"uri: {uri}, dateInt: {date_int}, dir: {dir_int}")
-            result = main_process(uri, date_int, dir_int)
-            tmp_name_time_tuple_list_list_buf_array.append(result)
+        with Camoufox(headless=True, os="windows") as browser:
+            for uri, (date_int_str, dir_str) in inputs:
+                date_int = int(date_int_str)
+                dir_int = int(dir_str)
+                print(f"uri: {uri}, dateInt: {date_int}, dir: {dir_int}")
+                result = main_process(uri, date_int, dir_int, browser)
+                tmp_name_time_tuple_list_list_buf_array.append(result)
 
         tmp_name_time_tuple_list_list_buf = [item for sublist in tmp_name_time_tuple_list_list_buf_array for item in sublist]
 
@@ -268,12 +269,12 @@ def main(args):
                         print_and_write(w, f"{time_tuple_seq[i][0]},{time_tuple_seq[i][1]},")
             print_and_write(w, "\n")
 
-def main_process(uri, date_int, dir_int):
-    doc = get_data(uri)
-
+def main_process(uri, date_int, dir_int, browser):
     date = "weekday" if date_int == 0 else "saturday" if date_int == 1 else "sunday"
     id_val = f"{date}-{dir_int}"
     id2 = f"segment-{dir_int}"
+    ready_selector = f'[id*="{id_val}"], [id*="{id2}"]'
+    doc = get_data(uri, browser, ready_selector)
 
     div_eles = doc.find_all(attrs={"id": lambda x: x and id_val in x})
     if not div_eles:
@@ -318,7 +319,7 @@ def main_process(uri, date_int, dir_int):
             dest = re.sub('（[^（）]*）$', '', dest)
             dest = re.sub('〔[^〔〕]*〕$', '', dest)
             print(uri_detail)
-            name_time_tuple_list = get_one_page(uri_detail)
+            name_time_tuple_list = get_one_page(uri_detail, browser)
             name_time_tuple_list_buf.append((shubetsu, dest, name_time_tuple_list))
         name_time_tuple_list_list_buf.append(name_time_tuple_list_buf)
     return name_time_tuple_list_list_buf
@@ -376,9 +377,9 @@ def check_str_end(i, time_seq_seq):
         else:
             return ("発", "")
 
-def get_one_page(uri):
-    time.sleep(0.5)
-    doc = get_data(uri)
+def get_one_page(uri, browser):
+    time.sleep(1.5)
+    doc = get_data(uri, browser, ".stops-area .stops")
     div_ele = doc.find_all(class_="stops-area")
     # print("div_ele:", div_ele)
     # if not div_ele:
@@ -406,19 +407,23 @@ def get_one_page(uri):
     # print("name_time_tuple_buf:", name_time_tuple_buf)
     return name_time_tuple_buf
 
-def get_data(url):
+def get_data(url, browser, ready_selector):
     # print(f'download_url: {url}')
-    scraper = cloudscraper.create_scraper(
-        browser={
-            'browser': 'chrome',
-            'platform': 'windows',
-            'desktop': True
-        }
-    )
-    res = scraper.get(url)
-
-    soup = BeautifulSoup(res.content, 'html.parser')
-    return soup
+    # time.sleep(2)
+    page = browser.new_page()
+    try:
+        response = page.goto(url, wait_until="load")
+        if response is None:
+            raise RuntimeError(f"Failed to load {url}: no response")
+        if response.status == 202:
+            print(f"HTTP 202 for {url}; waiting for page content.")
+            page.wait_for_selector(ready_selector, state="attached", timeout=30_000)
+        elif response.status != 200:
+            raise RuntimeError(f"Failed to load {url}: HTTP {response.status}")
+        html = page.content()
+    finally:
+        page.close()
+    return BeautifulSoup(html, 'html.parser')
 
 if __name__ == "__main__":
     main(sys.argv[1:])
